@@ -1,6 +1,7 @@
 {
   "rewrites": [
     { "source": "/api/signed-url", "destination": "/api/signed-url" },
+    { "source": "/api/signed-thumbs", "destination": "/api/signed-thumbs" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   MessageSquare,
   Wand2,
@@ -511,13 +511,15 @@ export default function FakeTextVideos() {
   const [voice, setVoice]             = useState("Luna");        // their voice (left bubbles)
   const [myVoice, setMyVoice]         = useState("Noah");        // my voice (right bubbles)
   const [playingVoice, setPlayingVoice] = useState<string | null>(null);
-  const audioRef = useState<HTMLAudioElement | null>(null);
+  // The currently playing demo element lives in a ref — playingVoice state is
+  // purely for the UI (a mutated useState tuple never actually stored it).
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Generation
   const [genLoading, setGenLoading]   = useState(false);
   const [genProgress, setGenProgress] = useState("");
   const [genError, setGenError]       = useState("");
-  const [result, setResult]           = useState<FakeTextResult | null>(null);
+  const [results, setResults]         = useState<FakeTextResult[]>([]);
 
   function applyPreset(p: ScenarioPreset) {
     setScenario(p.scenario);
@@ -538,31 +540,61 @@ export default function FakeTextVideos() {
     }
     setGenLoading(true);
     setGenError("");
-    setResult(null);
+    setResults([]);
     try {
-      const res = await generateFakeTextVideo(
-        {
-          scenario: scenario.trim(),
-          tone,
-          messageCount,
-          myName,
-          theirName,
-          voiceLeft: voice,
-          voiceRight: myVoice,
-          accentColor: accentColor,
-          platform,
-          background,
-          duration,
-          messages: aiMessages ?? undefined,
-        },
-        (step) => setGenProgress(step),
+      const req = {
+        scenario: scenario.trim(),
+        tone,
+        messageCount,
+        myName,
+        theirName,
+        voiceLeft: voice,
+        voiceRight: myVoice,
+        accentColor: accentColor,
+        platform,
+        background,
+        duration,
+        messages: aiMessages ?? undefined,
+      };
+      // The Variations selector creates that many independent jobs; each
+      // finished video is appended to the UI as soon as it completes.
+      const count = Math.max(1, Math.min(4, variations));
+      const runs = Array.from({ length: count }, () =>
+        generateFakeTextVideo(req, (step) => setGenProgress(step)).then((res) => {
+          setResults((prev) => [...prev, res]);
+          return res;
+        })
       );
-      setResult(res);
-    } catch (err) {
-      setGenError(err instanceof Error ? err.message : "Generation failed");
+      const settled = await Promise.allSettled(runs);
+      const failed = settled.filter((s): s is PromiseRejectedResult => s.status === "rejected");
+      if (failed.length > 0) {
+        const reason = failed[0].reason;
+        const msg = reason instanceof Error ? reason.message : "Generation failed";
+        setGenError(count > 1 ? `${failed.length} of ${count} videos failed: ${msg}` : msg);
+      }
     } finally {
       setGenLoading(false);
       setGenProgress("");
+    }
+  }
+
+  // Cross-origin `download` attributes are ignored by browsers, so the link
+  // would just navigate to the mp4 — fetch it as a blob and download that.
+  async function handleDownload(url: string, filename: string) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("fetch failed");
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      window.open(url, "_blank", "noopener");
     }
   }
 
@@ -598,12 +630,17 @@ export default function FakeTextVideos() {
   function handlePlayDemo(v: string) {
     const url = VOICE_DEMO_FILES[v];
     if (!url) return;
-    if (audioRef[0]) { audioRef[0].pause(); }
+    // Always stop whatever is currently playing before starting a new demo.
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
     if (playingVoice === v) { setPlayingVoice(null); return; }
     const audio = new Audio(url);
     audio.onended = () => setPlayingVoice(null);
+    audio.onerror = () => setPlayingVoice(null);
     audio.play().then(() => setPlayingVoice(v)).catch(() => {});
-    audioRef[0] = audio;
+    audioRef.current = audio;
   }
 
   const previewMessages = (aiMessages ?? TONE_PREVIEWS[tone]).slice(0, Math.min(8, messageCount));
@@ -993,21 +1030,20 @@ export default function FakeTextVideos() {
                   Two voices, real story arc — usually ready in under a minute.
                 </p>
               )}
-              {result && !genLoading && (
-                <div className="mt-3 rounded-xl border border-white/10 bg-surface overflow-hidden">
-                  <video src={result.videoUrl} controls playsInline className="w-full aspect-[9/16] max-h-96 bg-black" />
+              {results.map((r) => (
+                <div key={r.jobId} className="mt-3 rounded-xl border border-white/10 bg-surface overflow-hidden">
+                  <video src={r.videoUrl} controls playsInline className="w-full aspect-[9/16] max-h-96 bg-black" />
                   <div className="flex items-center justify-between px-3 py-2">
                     <span className="text-xs text-accent font-semibold">✓ Video ready</span>
-                    <a
-                      href={result.videoUrl}
-                      download
+                    <button
+                      onClick={() => handleDownload(r.videoUrl, `faketext-${r.jobId.slice(0, 8)}.mp4`)}
                       className="text-xs font-semibold text-pink-400 hover:text-pink-300"
                     >
                       Download
-                    </a>
+                    </button>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
           </div>
         </div>

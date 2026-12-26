@@ -78,6 +78,14 @@ const PLANS = [
   },
 ];
 
+// Full literal class strings per plan color — interpolated classes like
+// `bg-${plan.color}/10` get purged out of the built CSS by Tailwind.
+const PLAN_COLOR_CLASSES: Record<string, { iconBg: string; iconText: string; check: string }> = {
+  primary: { iconBg: "bg-primary/10", iconText: "text-primary", check: "text-primary" },
+  accent: { iconBg: "bg-accent/10", iconText: "text-accent", check: "text-accent" },
+  "amber-400": { iconBg: "bg-amber-400/10", iconText: "text-amber-400", check: "text-amber-400" },
+};
+
 export default function Pricing({ session, isAdmin, onLogout }: Props) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
@@ -172,6 +180,7 @@ export default function Pricing({ session, isAdmin, onLogout }: Props) {
               const isCurrentPlan = profile?.tier === plan.id;
               const Icon = plan.icon;
               const isPaid = profile && profile.tier !== "free";
+              const colors = PLAN_COLOR_CLASSES[plan.color] ?? PLAN_COLOR_CLASSES.primary;
 
               return (
                 <div
@@ -189,8 +198,8 @@ export default function Pricing({ session, isAdmin, onLogout }: Props) {
                   )}
 
                   <div className="mb-4">
-                    <div className={`w-10 h-10 rounded-xl bg-${plan.color}/10 flex items-center justify-center mb-3`}>
-                      <Icon className={`w-5 h-5 text-${plan.color}`} />
+                    <div className={`w-10 h-10 rounded-xl ${colors.iconBg} flex items-center justify-center mb-3`}>
+                      <Icon className={`w-5 h-5 ${colors.iconText}`} />
                     </div>
                     <h3 className="font-display text-xl font-bold mb-1">{plan.name}</h3>
                     <div className="flex items-baseline gap-1">
@@ -205,7 +214,7 @@ export default function Pricing({ session, isAdmin, onLogout }: Props) {
                   <ul className="space-y-2 mb-6 flex-1">
                     {plan.features.map((f) => (
                       <li key={f} className="flex items-start gap-2.5 text-xs text-white/70">
-                        <Check className={`w-4 h-4 mt-0.5 flex-shrink-0 text-${plan.color}`} />
+                        <Check className={`w-4 h-4 mt-0.5 flex-shrink-0 ${colors.check}`} />
                         {f}
                       </li>
                     ))}

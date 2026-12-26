@@ -11,7 +11,7 @@ import {
   AlertTriangle,
   CreditCard,
   RefreshCw,
-  Youtube,
+  MonitorPlay,
   Megaphone,
   Mail,
   ChevronDown,
@@ -463,7 +463,7 @@ const SECTIONS: AccordionSection[] = [
   },
   {
     id: "autoposting",
-    icon: Youtube,
+    icon: MonitorPlay,
     iconBg: "bg-red-600/15 text-red-400",
     title: "12. Autoposting",
     content: (

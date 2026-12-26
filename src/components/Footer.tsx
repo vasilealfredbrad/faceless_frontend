@@ -10,13 +10,13 @@ export default function Footer() {
           <span className="text-sm">&copy; 2026 invisiblecreator.video</span>
         </div>
         <div className="flex items-center gap-6 text-sm text-white/30">
-          <a href="#faq" className="hover:text-white/60 transition-colors">
+          <a href="/#faq" className="hover:text-white/60 transition-colors">
             FAQ
           </a>
           <Link to="/pricing" className="hover:text-white/60 transition-colors">
             Pricing
           </Link>
-          <a href="#generator" className="hover:text-white/60 transition-colors">
+          <a href="/#generator" className="hover:text-white/60 transition-colors">
             Generator
           </a>
           <Link to="/terms" className="hover:text-white/60 transition-colors">

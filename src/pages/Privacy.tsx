@@ -15,7 +15,7 @@ import {
   RefreshCw,
   Mail,
   Baby,
-  Youtube,
+  MonitorPlay,
   Smartphone,
   ChevronDown,
   ChevronUp,
@@ -359,7 +359,7 @@ const SECTIONS: AccordionSection[] = [
   },
   {
     id: "youtube-api",
-    icon: Youtube,
+    icon: MonitorPlay,
     iconBg: "bg-red-600/15 text-red-400",
     title: "YouTube API — Additional Disclosures",
     badge: "Google / YouTube",

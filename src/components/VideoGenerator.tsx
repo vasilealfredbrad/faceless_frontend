@@ -29,6 +29,10 @@ type FormTab = "content" | "voice" | "subtitles";
 
 const SUBTITLE_PRESETS = [
   { key: "classic", label: "Classic", desc: "Montserrat · Bold · Yellow highlight" },
+  { key: "beast", label: "Beast", desc: "Anton · Gold pop · Red pill highlight" },
+  { key: "minimal", label: "Minimal", desc: "Montserrat · Pure white · Dynamic pop" },
+  { key: "one-word", label: "One Word", desc: "Anton · One giant word at a time" },
+  { key: "duo", label: "Duo Color", desc: "Montserrat · Alternating white & gold" },
   { key: "bold-pop", label: "Bold Pop", desc: "Bangers · Big · Cyan highlight" },
   { key: "clean", label: "Clean", desc: "Inter · Minimal · Lime highlight" },
   { key: "neon", label: "Neon", desc: "Montserrat · Glow · Pink highlight" },
@@ -42,6 +46,7 @@ const WORD_EFFECT_MODES: { key: WordEffectMode; label: string; desc: string }[] 
   { key: "glow", label: "Glow", desc: "Highlight + glow" },
   { key: "box", label: "Box", desc: "Highlight + box" },
   { key: "combo", label: "Combo", desc: "Pop + glow + box" },
+  { key: "bounce", label: "Bounce", desc: "Springy animated pop" },
 ];
 
 const WORD_EFFECT_PREVIEW_TEXT = {
@@ -70,6 +75,11 @@ const PRESET_COLOR_DEFAULTS: Record<string, SubtitleColorState> = {
   neon: { text: "#FFFFFF", active: "#FF6699", outline: "#DD44FF", box: "#220022" },
   typewriter: { text: "#FFFFFF", active: "#FF8800", outline: "#222222", box: "#111111" },
   impact: { text: "#FFFFFF", active: "#FF4444", outline: "#000000", box: "#1A1A1A" },
+  // Colors mirror backend/src/services/subtitles.ts (ASS &HBBGGRR& → #RRGGBB)
+  beast: { text: "#FFFFFF", active: "#FFD700", outline: "#000000", box: "#CC0000" },
+  minimal: { text: "#FFFFFF", active: "#FFFFFF", outline: "#000000", box: "#111111" },
+  "one-word": { text: "#FFFFFF", active: "#FFE100", outline: "#000000", box: "#1A1A1A" },
+  duo: { text: "#FFFFFF", active: "#FFD24D", outline: "#000000", box: "#222222" },
 };
 
 const PRESET_PREVIEW_STYLE: Record<string, { fontFamily: string; fontSize: string; fontWeight: number; letterSpacing?: string }> = {
@@ -79,6 +89,10 @@ const PRESET_PREVIEW_STYLE: Record<string, { fontFamily: string; fontSize: strin
   neon: { fontFamily: "Montserrat, sans-serif", fontSize: "17px", fontWeight: 800, letterSpacing: "0.02em" },
   typewriter: { fontFamily: "\"Courier Prime\", \"Courier New\", monospace", fontSize: "16px", fontWeight: 700 },
   impact: { fontFamily: "Anton, Impact, sans-serif", fontSize: "19px", fontWeight: 700, letterSpacing: "0.03em" },
+  beast: { fontFamily: "Anton, Impact, sans-serif", fontSize: "20px", fontWeight: 700, letterSpacing: "0.02em" },
+  minimal: { fontFamily: "Montserrat, sans-serif", fontSize: "17px", fontWeight: 800, letterSpacing: "0.01em" },
+  "one-word": { fontFamily: "Anton, Impact, sans-serif", fontSize: "22px", fontWeight: 700, letterSpacing: "0.02em" },
+  duo: { fontFamily: "Montserrat, sans-serif", fontSize: "17px", fontWeight: 800, letterSpacing: "0.02em" },
 };
 
 const PIPELINE_STEPS = [
@@ -216,7 +230,7 @@ export default function VideoGenerator({ session, onNeedAuth, onVideoGenerated }
     if (!loading) return;
     const interval = setInterval(() => {
       setStepTimers((prev) => ({ ...prev }));
-    }, 100);
+    }, 250);
     return () => clearInterval(interval);
   }, [loading]);
 
@@ -224,21 +238,17 @@ export default function VideoGenerator({ session, onNeedAuth, onVideoGenerated }
     setSubtitleColors(PRESET_COLOR_DEFAULTS[subtitlePreset] || PRESET_COLOR_DEFAULTS.classic);
   }, [subtitlePreset]);
 
+  // Demo audio elements are created lazily on first play (see
+  // handlePlayVoiceDemo) — eagerly preloading all 38 mp3s wasted bandwidth.
   useEffect(() => {
-    for (const [, url] of Object.entries(VOICE_DEMO_FILES)) {
-      if (!audioCacheRef.current.has(url)) {
-        const audio = new Audio(url);
-        audio.preload = "auto";
-        audioCacheRef.current.set(url, audio);
-      }
-    }
+    const cache = audioCacheRef.current;
     return () => {
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
         previewAudioRef.current = null;
       }
-      for (const a of audioCacheRef.current.values()) a.pause();
-      audioCacheRef.current.clear();
+      for (const a of cache.values()) a.pause();
+      cache.clear();
     };
   }, []);
 
@@ -770,7 +780,7 @@ export default function VideoGenerator({ session, onNeedAuth, onVideoGenerated }
                       backgroundColor: wordEffectMode === "box" || wordEffectMode === "combo" ? subtitleColors.box : "transparent",
                       borderRadius: wordEffectMode === "box" || wordEffectMode === "combo" ? "5px" : "0",
                       padding: wordEffectMode === "box" || wordEffectMode === "combo" ? "0 6px" : "0",
-                      animation: wordEffectMode === "scale_pop" || wordEffectMode === "combo" ? "subtitlePopDemo 900ms ease-in-out infinite" : "none",
+                      animation: wordEffectMode === "scale_pop" || wordEffectMode === "combo" || wordEffectMode === "bounce" ? "subtitlePopDemo 900ms ease-in-out infinite" : "none",
                     }}
                   >
                     COLOR

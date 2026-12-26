@@ -17,7 +17,8 @@ export type WordEffectMode =
   | "scale_pop"
   | "glow"
   | "box"
-  | "combo";
+  | "combo"
+  | "bounce";
 
 export type SubtitleSize = "small" | "medium" | "large";
 
@@ -169,11 +170,16 @@ export async function generateVideo(
   return new Promise<GenerateResponse[]>((resolve, reject) => {
     let settled = false;
     const results = new Map<string, GenerateResponse>();
+    const failures = new Map<string, string>();
     const statuses = new Map<string, JobStatus>();
     const channels: ReturnType<typeof supabase.channel>[] = [];
+    let pollTimer: number | null = null;
+    let timeoutTimer: number | null = null;
 
     function cleanup() {
       channels.forEach((ch) => supabase.removeChannel(ch));
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (timeoutTimer !== null) window.clearTimeout(timeoutTimer);
     }
 
     function broadcastProgress() {
@@ -196,11 +202,48 @@ export async function generateVideo(
       }
       if (onBulkProgress) {
         onBulkProgress({
-          completed: results.size,
+          completed: results.size + failures.size,
           total: jobIds.length,
           step: STATUS_LABELS[furthestStatus] || furthestStatus,
         });
       }
+    }
+
+    function maybeFinish() {
+      if (settled) return;
+      if (results.size + failures.size < jobIds.length) return;
+      settled = true;
+      cleanup();
+      if (results.size === 0) {
+        const firstFailure = failures.values().next().value;
+        reject(new Error(firstFailure || "Video generation failed"));
+        return;
+      }
+      resolve(jobIds.filter((id) => results.has(id)).map((id) => results.get(id)!));
+    }
+
+    // One handler for realtime events AND poll rows — whichever arrives first
+    // wins; later duplicates for a job already terminal are ignored.
+    function handleJobUpdate(jobId: string, updated: Record<string, unknown>) {
+      if (settled || results.has(jobId) || failures.has(jobId)) return;
+      const status = updated.status as JobStatus;
+      statuses.set(jobId, status);
+
+      if (status === "completed") {
+        const result: GenerateResponse = {
+          jobId,
+          videoUrl: updated.video_url as string,
+          script: updated.script as string,
+        };
+        results.set(jobId, result);
+        onVariationComplete?.(result);
+      } else if (status === "failed") {
+        // A failed variation only fails itself — the others keep going.
+        failures.set(jobId, (updated.error as string) || "Video generation failed");
+      }
+
+      broadcastProgress();
+      maybeFinish();
     }
 
     for (const jobId of jobIds) {
@@ -217,36 +260,7 @@ export async function generateVideo(
             filter: `id=eq.${jobId}`,
           },
           (payload) => {
-            if (settled) return;
-            const updated = payload.new as Record<string, unknown>;
-            const status = updated.status as JobStatus;
-            statuses.set(jobId, status);
-
-            if (status === "completed") {
-              const result: GenerateResponse = {
-                jobId,
-                videoUrl: updated.video_url as string,
-                script: updated.script as string,
-              };
-              results.set(jobId, result);
-              onVariationComplete?.(result);
-
-              if (results.size === jobIds.length) {
-                settled = true;
-                cleanup();
-                resolve(jobIds.map((id) => results.get(id)!));
-                return;
-              }
-            }
-
-            if (status === "failed") {
-              settled = true;
-              cleanup();
-              reject(new Error((updated.error as string) || "Video generation failed"));
-              return;
-            }
-
-            broadcastProgress();
+            handleJobUpdate(jobId, payload.new as Record<string, unknown>);
           }
         )
         .subscribe();
@@ -254,8 +268,25 @@ export async function generateVideo(
       channels.push(channel);
     }
 
+    // Polling fallback: Supabase Realtime drops at the project level
+    // (Cloudflare 1101 on the websocket), so never rely on it alone.
+    const poll = async () => {
+      if (settled) return;
+      const pendingIds = jobIds.filter((id) => !results.has(id) && !failures.has(id));
+      if (pendingIds.length === 0) return;
+      const { data } = await supabase
+        .from("jobs")
+        .select("id, status, video_url, script, error")
+        .in("id", pendingIds);
+      if (settled || !data) return;
+      for (const row of data) {
+        handleJobUpdate(row.id as string, row as Record<string, unknown>);
+      }
+    };
+    pollTimer = window.setInterval(() => { void poll(); }, 3000);
+
     const timeoutMs = count * 10 * 60 * 1000;
-    setTimeout(() => {
+    timeoutTimer = window.setTimeout(() => {
       if (!settled) {
         settled = true;
         cleanup();
@@ -334,7 +365,13 @@ export async function getSignedVideoUrl(jobId: string): Promise<string | null> {
       headers["Authorization"] = `Bearer ${session.access_token}`;
     }
     const base = BACKEND_URL || "";
-    const res = await fetch(`${base}/api/signed-url/${encodeURIComponent(jobId)}/video.mp4`, { headers });
+    const id = encodeURIComponent(jobId);
+    // Query-param style first (the Vercel function only understands this),
+    // then the Express path style as a fallback.
+    let res = await fetch(`${base}/api/signed-url?jobId=${id}&file=video.mp4`, { headers });
+    if (!res.ok) {
+      res = await fetch(`${base}/api/signed-url/${id}/video.mp4`, { headers });
+    }
     if (!res.ok) return null;
     const data = await res.json();
     return data.url || null;
@@ -378,61 +415,93 @@ export async function guestGenerate(
   onError: (msg: string) => void,
   subtitlePreset: string = "classic",
   wordEffectMode: WordEffectMode = "combo",
+  onStatus?: (status: string) => void,
 ): Promise<string> {
-  const payload = {
-    user_id: null,
-    topic: topic.trim().slice(0, 500),
-    duration: 30,
-    voice,
-    background,
-    subtitle_preset: subtitlePreset,
-    word_effect_mode: wordEffectMode,
-    status: "pending",
-    is_guest: true,
-  };
+  // Preferred path: the backend endpoint (rate-limited server-side). On
+  // deployments with no reachable backend (VITE_BACKEND_URL unset on Vercel)
+  // fall back to the legacy direct Supabase insert — otherwise the landing
+  // generator would POST into the SPA rewrite and die.
+  const useBackend = Boolean(BACKEND_URL);
+  let jobId: string;
 
-  const { data: job, error } = await supabase
-    .from("jobs")
-    .insert(payload)
-    .select()
-    .single();
-
-  let finalJob = job;
-  let finalError = error;
-  if (error && isWordEffectModeSchemaCacheError(error.message)) {
-    const { word_effect_mode: _ignored, ...fallbackPayload } = payload;
-    const retry = await supabase
+  if (useBackend) {
+    const res = await fetch(`${BACKEND_URL}/api/guest/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topic: topic.trim().slice(0, 500),
+        voice,
+        background,
+        subtitle_preset: subtitlePreset,
+        word_effect_mode: wordEffectMode,
+      }),
+    });
+    const data = await res.json().catch(() => ({} as { jobId?: string; error?: string }));
+    if (!res.ok) throw new Error(data.error || "Failed to create job");
+    if (!data.jobId) throw new Error("Failed to create job");
+    jobId = data.jobId;
+  } else {
+    const { data, error } = await supabase
       .from("jobs")
-      .insert(fallbackPayload)
-      .select()
+      .insert({
+        topic: topic.trim().slice(0, 500),
+        duration: 30,
+        voice,
+        background,
+        subtitle_preset: subtitlePreset,
+        word_effect_mode: wordEffectMode,
+        status: "pending",
+        is_guest: true,
+      })
+      .select("id")
       .single();
-    finalJob = retry.data;
-    finalError = retry.error;
+    if (error || !data) throw new Error("Failed to create job");
+    jobId = data.id;
   }
 
-  if (finalError || !finalJob) throw new Error(finalError?.message || "Failed to create job");
+  const startedAt = Date.now();
+  const TIMEOUT_MS = 10 * 60 * 1000;
+  let finished = false;
 
-  const jobId = finalJob.id as string;
+  const fetchJob = async (): Promise<GuestJobStatus | null> => {
+    if (useBackend) {
+      const pollRes = await fetch(`${BACKEND_URL}/api/guest/job/${encodeURIComponent(jobId)}`);
+      if (!pollRes.ok) return null;
+      return (await pollRes.json()) as GuestJobStatus;
+    }
+    const { data } = await supabase
+      .from("jobs")
+      .select("id, status, video_url, thumbnail_url, error")
+      .eq("id", jobId)
+      .single();
+    return (data as GuestJobStatus | null) ?? null;
+  };
 
-  const channel = supabase
-    .channel(`guest-job-${jobId}`)
-    .on("postgres_changes", {
-      event: "UPDATE",
-      schema: "public",
-      table: "jobs",
-      filter: `id=eq.${jobId}`,
-    }, (payload) => {
-      const updated = payload.new as GuestJobStatus;
-      if (updated.status === "completed" || updated.status === "failed") {
-        supabase.removeChannel(channel);
-        if (updated.status === "completed") {
-          onDone(updated);
-        } else {
-          onError(updated.error || "Generation failed");
-        }
+  const interval = window.setInterval(async () => {
+    if (finished) return;
+    if (Date.now() - startedAt >= TIMEOUT_MS) {
+      finished = true;
+      window.clearInterval(interval);
+      onError("Generation timed out");
+      return;
+    }
+    try {
+      const job = await fetchJob();
+      if (!job || finished) return;
+      if (job.status) onStatus?.(job.status);
+      if (job.status === "completed") {
+        finished = true;
+        window.clearInterval(interval);
+        onDone(job);
+      } else if (job.status === "failed") {
+        finished = true;
+        window.clearInterval(interval);
+        onError(job.error || "Generation failed");
       }
-    })
-    .subscribe();
+    } catch {
+      // transient network error — keep polling
+    }
+  }, 3000);
 
   return jobId;
 }

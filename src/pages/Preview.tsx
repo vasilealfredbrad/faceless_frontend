@@ -31,12 +31,27 @@ export default function Preview() {
     if (!jobId) return;
 
     let cancelled = false;
+    let terminal = false;
 
-    async function fetchJob() {
+    async function handleUpdate(updated: Job) {
+      if (cancelled || terminal) return;
+      setJob(updated);
+      if (updated.status === "completed" || updated.status === "failed") {
+        terminal = true;
+        if (updated.status === "completed" && updated.video_url) {
+          const signed = await getFreshSignedVideoUrl(jobId!);
+          if (!cancelled) setVideoSrc(signed || updated.video_url);
+        }
+      }
+    }
+
+    async function fetchJob(initial: boolean) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        if (!cancelled) setError("sign_in_required");
-        if (!cancelled) setLoading(false);
+        if (initial && !cancelled) {
+          setError("sign_in_required");
+          setLoading(false);
+        }
         return;
       }
 
@@ -48,51 +63,47 @@ export default function Preview() {
         .single();
 
       if (fetchErr || !data) {
-        if (!cancelled) setError("Video not found");
-        if (!cancelled) setLoading(false);
+        if (initial && !cancelled) {
+          setError("Video not found");
+          setLoading(false);
+        }
         return;
       }
 
-      if (!cancelled) setJob(data as Job);
-      if (!cancelled) setLoading(false);
-
-      if (data.status === "completed" && data.video_url) {
-        const signed = await getFreshSignedVideoUrl(jobId!);
-        if (!cancelled) setVideoSrc(signed || data.video_url);
-      }
-
-      if (data.status !== "completed" && data.status !== "failed") {
-        const channel = supabase
-          .channel(`preview-${jobId}`)
-          .on(
-            "postgres_changes",
-            {
-              event: "UPDATE",
-              schema: "public",
-              table: "jobs",
-              filter: `id=eq.${jobId}`,
-            },
-            async (payload) => {
-              const updated = payload.new as Job;
-              if (!cancelled) setJob(updated);
-              if (updated.status === "completed" && updated.video_url) {
-                const signed = await getFreshSignedVideoUrl(jobId!);
-                if (!cancelled) setVideoSrc(signed || updated.video_url);
-              }
-            }
-          )
-          .subscribe();
-
-        return () => {
-          cancelled = true;
-          supabase.removeChannel(channel);
-        };
-      }
+      if (initial && !cancelled) setLoading(false);
+      await handleUpdate(data as Job);
     }
 
-    fetchJob();
+    // Realtime channel AND a 3s polling fallback are created here, in the
+    // effect body, so the cleanup below reliably removes both (the old code
+    // returned the cleanup from an inner async fn, so it never ran).
+    const channel = supabase
+      .channel(`preview-${jobId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "jobs",
+          filter: `id=eq.${jobId}`,
+        },
+        (payload) => {
+          void handleUpdate(payload.new as Job);
+        }
+      )
+      .subscribe();
 
-    return () => { cancelled = true; };
+    const pollInterval = window.setInterval(() => {
+      if (!terminal) void fetchJob(false);
+    }, 3000);
+
+    void fetchJob(true);
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+      window.clearInterval(pollInterval);
+    };
   }, [jobId]);
 
   useEffect(() => {

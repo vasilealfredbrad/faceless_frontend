@@ -15,7 +15,7 @@ import {
 } from "../lib/api";
 import {
   ArrowLeft,
-  Youtube,
+  MonitorPlay,
   Download,
   Loader2,
   FolderOpen,
@@ -289,7 +289,7 @@ export default function Admin({ session }: Props) {
                 activeTab === "youtube" ? "bg-accent text-white" : "bg-surface text-white/40 hover:text-white/60"
               }`}
             >
-              <Youtube className="w-4 h-4" />
+              <MonitorPlay className="w-4 h-4" />
               Backgrounds
             </button>
             <button
@@ -335,7 +335,7 @@ export default function Admin({ session }: Props) {
               <div className="rounded-2xl bg-surface-card border border-white/5 p-6 sm:p-8 space-y-5">
                 <div>
                   <label className="flex items-center gap-2 text-sm font-medium text-white/70 mb-2">
-                    <Youtube className="w-4 h-4" />
+                    <MonitorPlay className="w-4 h-4" />
                     YouTube URL
                   </label>
                   <input

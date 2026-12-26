@@ -26,6 +26,10 @@ import { containsProfanity } from "../lib/profanity";
 
 const SUBTITLE_PRESETS = [
   { key: "classic", label: "Classic" },
+  { key: "beast", label: "Beast" },
+  { key: "minimal", label: "Minimal" },
+  { key: "one-word", label: "One Word" },
+  { key: "duo", label: "Duo Color" },
   { key: "bold-pop", label: "Bold Pop" },
   { key: "clean", label: "Clean" },
   { key: "neon", label: "Neon" },
@@ -39,11 +43,19 @@ const WORD_EFFECT_MODES: { key: WordEffectMode; label: string }[] = [
   { key: "glow", label: "Glow" },
   { key: "box", label: "Box" },
   { key: "combo", label: "Combo" },
+  { key: "bounce", label: "Bounce" },
 ];
 
+// The countdown the homepage shows while a guest video generates: jobs land in
+// ~15s, and watching a timer run DOWN sells the speed far better than one
+// running up.
+const COUNTDOWN_SECONDS = 15;
+
+// match tokens target the RAW DB statuses (generating_script, generating_voice,
+// fitting_audio, building_subtitles, assembling_video, uploading).
 const PIPELINE_STEPS = [
   { key: "script", label: "Generating Script", icon: FileText, match: "script" },
-  { key: "voice", label: "Creating Voiceover", icon: AudioLines, match: "voiceover" },
+  { key: "voice", label: "Creating Voiceover", icon: AudioLines, match: "voice" },
   { key: "fit", label: "Fitting Audio", icon: AudioLines, match: "fitting" },
   { key: "subs", label: "Building Subtitles", icon: Subtitles, match: "subtitle" },
   { key: "video", label: "Assembling Video", icon: Film, match: "assembl" },
@@ -217,12 +229,15 @@ function pickRandomTopic(): string {
   return LUCKY_TOPIC_PROMPTS[Math.floor(Math.random() * LUCKY_TOPIC_PROMPTS.length)];
 }
 
+// -1 means "no step active yet" (pending / unknown status) so no step
+// shows a spinner before the pipeline actually starts.
 function getActiveStep(status: string): number {
+  if (!status) return -1;
   const lower = status.toLowerCase();
   for (let i = PIPELINE_STEPS.length - 1; i >= 0; i--) {
     if (lower.includes(PIPELINE_STEPS[i].match)) return i;
   }
-  return 0;
+  return -1;
 }
 
 interface GuestGeneratorProps {
@@ -257,21 +272,17 @@ export default function GuestGenerator({ sectionRef }: GuestGeneratorProps) {
     return () => { if (channelRef.current) supabase.removeChannel(channelRef.current); };
   }, []);
 
+  // Demo audio elements are created lazily on first play (see
+  // handlePlayVoiceDemo) — eagerly preloading all 38 mp3s wasted bandwidth.
   useEffect(() => {
-    for (const [, url] of Object.entries(VOICE_DEMO_FILES)) {
-      if (!audioCacheRef.current.has(url)) {
-        const audio = new Audio(url);
-        audio.preload = "auto";
-        audioCacheRef.current.set(url, audio);
-      }
-    }
+    const cache = audioCacheRef.current;
     return () => {
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
         previewAudioRef.current = null;
       }
-      for (const a of audioCacheRef.current.values()) a.pause();
-      audioCacheRef.current.clear();
+      for (const a of cache.values()) a.pause();
+      cache.clear();
     };
   }, []);
 
@@ -382,6 +393,7 @@ export default function GuestGenerator({ sectionRef }: GuestGeneratorProps) {
         (msg) => { setError(msg); setLoading(false); },
         subtitlePreset,
         wordEffectMode,
+        (s) => setStatus(s),
       );
       if (channelRef.current) supabase.removeChannel(channelRef.current);
       channelRef.current = supabase
@@ -391,6 +403,7 @@ export default function GuestGenerator({ sectionRef }: GuestGeneratorProps) {
           setStatus(updated.status);
         })
         .subscribe();
+
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start");
       setLoading(false);
@@ -412,7 +425,7 @@ export default function GuestGenerator({ sectionRef }: GuestGeneratorProps) {
   const isDone = status === "completed";
 
   return (
-    <section ref={sectionRef} className="py-20 px-4 bg-surface-card border-t border-white/5">
+    <section ref={sectionRef} id="generator" className="py-20 px-4 bg-surface-card border-t border-white/5">
       <div className="max-w-6xl mx-auto">
         <div className="text-center mb-12">
           <h2 className="font-display text-3xl sm:text-4xl font-black mb-3">
@@ -428,15 +441,41 @@ export default function GuestGenerator({ sectionRef }: GuestGeneratorProps) {
         <div className="grid lg:grid-cols-2 gap-8 items-start">
           {/* Left: Video player */}
           <div className="flex flex-col items-center gap-4">
-            {loading && (
-              <div className="flex items-center justify-center gap-2 w-full max-w-[280px] rounded-xl border border-primary/30 bg-primary/10 px-4 py-3">
-                <Zap className="w-5 h-5 text-primary shrink-0 animate-pulse" />
-                <div className="text-center">
-                  <p className="text-[10px] uppercase tracking-wider text-white/40 font-semibold">Generating</p>
-                  <p className="font-mono text-2xl font-bold tabular-nums text-primary">{formatElapsed(liveElapsedSec)}</p>
+            {loading && (() => {
+              const remaining = Math.max(0, COUNTDOWN_SECONDS - liveElapsedSec);
+              const pct = Math.min(1, liveElapsedSec / COUNTDOWN_SECONDS);
+              const R = 26;
+              const C = 2 * Math.PI * R;
+              const finishing = remaining <= 0;
+              return (
+                <div className="flex items-center justify-center gap-4 w-full max-w-[280px] rounded-xl border border-primary/30 bg-primary/10 px-4 py-3">
+                  <div className="relative w-16 h-16 shrink-0">
+                    <svg viewBox="0 0 64 64" className="w-16 h-16 -rotate-90">
+                      <circle cx="32" cy="32" r={R} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="5" />
+                      <circle
+                        cx="32" cy="32" r={R} fill="none"
+                        stroke="currentColor" strokeWidth="5" strokeLinecap="round"
+                        className={finishing ? "text-accent animate-pulse" : "text-primary"}
+                        strokeDasharray={C}
+                        strokeDashoffset={C * pct}
+                        style={{ transition: "stroke-dashoffset 120ms linear" }}
+                      />
+                    </svg>
+                    <span className="absolute inset-0 flex items-center justify-center font-mono text-lg font-black tabular-nums text-white">
+                      {finishing ? <Zap className="w-5 h-5 text-accent animate-pulse" /> : Math.ceil(remaining)}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-white/40 font-semibold">
+                      {finishing ? "Finishing touches" : "Your video in"}
+                    </p>
+                    <p className="font-mono text-xl font-bold tabular-nums text-primary">
+                      {finishing ? formatElapsed(liveElapsedSec) : `~${Math.ceil(remaining)} seconds`}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
             {isResultShowing && finalElapsedSec !== null && !loading && (
               <div className="flex items-center justify-center gap-2 w-full max-w-[280px] rounded-xl border border-accent/30 bg-accent/10 px-4 py-2.5">
                 <Zap className="w-4 h-4 text-accent shrink-0" />

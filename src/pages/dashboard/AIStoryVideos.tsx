@@ -352,16 +352,45 @@ export default function AIStoryVideos({ session }: Props) {
     fetchJobs();
   }, [session, fetchJobs]);
 
+  // Trailing debounce: a burst of realtime job events triggers at most one
+  // refetch per 1500ms instead of a full refetch per event.
+  const refetchTimerRef = useRef<number | null>(null);
+  const debouncedFetchJobs = useCallback(() => {
+    if (refetchTimerRef.current !== null) return;
+    refetchTimerRef.current = window.setTimeout(() => {
+      refetchTimerRef.current = null;
+      fetchJobs();
+    }, 1500);
+  }, [fetchJobs]);
+
+  const refreshProfile = useCallback(() => {
+    getMyProfile().then(setProfile).catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (!session?.user?.id) return;
     const channel = supabase
       .channel("dashboard-jobs")
-      .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `user_id=eq.${session.user.id}` }, fetchJobs)
+      .on("postgres_changes", { event: "*", schema: "public", table: "jobs", filter: `user_id=eq.${session.user.id}` }, (payload) => {
+        debouncedFetchJobs();
+        const next = payload.new as { status?: string } | null;
+        if (next?.status === "completed") refreshProfile();
+      })
       .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [session, fetchJobs]);
+    return () => {
+      supabase.removeChannel(channel);
+      if (refetchTimerRef.current !== null) {
+        window.clearTimeout(refetchTimerRef.current);
+        refetchTimerRef.current = null;
+      }
+    };
+  }, [session, debouncedFetchJobs, refreshProfile]);
 
-  const handleVideoGenerated = useCallback(() => { fetchJobs(); }, [fetchJobs]);
+  const handleVideoGenerated = useCallback(() => {
+    fetchJobs();
+    // A job just completed — refresh the usage pill without a reload.
+    refreshProfile();
+  }, [fetchJobs, refreshProfile]);
 
   async function openPopup(job: JobRecord, showDetails: boolean) {
     if (job.status !== "completed") return;
@@ -383,7 +412,15 @@ export default function AIStoryVideos({ session }: Props) {
 
   if (!session) return null;
 
-  const usedCount = profile?.daily_videos_used ?? 0;
+  // daily_videos_used is only meaningful for today: if the counter was last
+  // reset before today (UTC), the user has effectively used 0 so far.
+  const now = new Date();
+  const startOfTodayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const resetAtMs = profile?.daily_videos_reset_at ? Date.parse(profile.daily_videos_reset_at) : NaN;
+  const usedCount =
+    Number.isFinite(resetAtMs) && resetAtMs < startOfTodayUtc
+      ? 0
+      : profile?.daily_videos_used ?? 0;
   const limitCount = Number(appSettings.free_tier_daily_limit ?? 15);
   const isFree = profile?.tier === "free";
   const usagePct = isFree ? Math.min(100, (usedCount / limitCount) * 100) : 0;
