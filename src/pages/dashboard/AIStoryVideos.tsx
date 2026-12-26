@@ -12,6 +12,7 @@ import {
   getPublicSettings,
 } from "../../lib/api";
 import { supabase } from "../../lib/supabase";
+import { voiceName } from "../../lib/voice-utils";
 import {
   Play,
   ExternalLink,
@@ -122,7 +123,7 @@ function VideoCard({
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent pointer-events-none" />
         <div className="absolute bottom-2 left-2 right-2">
           <p className="text-[11px] text-white font-medium truncate">{job.topic}</p>
-          <p className="text-[10px] text-white/50">{job.duration}s &middot; {job.voice}</p>
+          <p className="text-[10px] text-white/50">{job.duration}s &middot; {voiceName(job.voice)}</p>
         </div>
 
         {isCompleted && (
@@ -259,7 +260,7 @@ function VideoPlayerModal({
             <div className="grid grid-cols-2 gap-3">
               {[
                 { icon: Clock, label: "Duration", value: `${job.duration}s` },
-                { icon: Mic, label: "Voice", value: job.voice },
+                { icon: Mic, label: "Voice", value: voiceName(job.voice) },
                 { icon: MonitorPlay, label: "Background", value: job.background },
               ].map(({ icon: Icon, label, value }) => (
                 <div key={label} className="rounded-xl bg-surface border border-white/5 p-3">

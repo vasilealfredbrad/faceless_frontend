@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
+import { voiceName } from "../lib/voice-utils";
 import { getSignedVideoUrl as getFreshSignedVideoUrl } from "../lib/api";
 import { Play, ArrowLeft, Download, Loader2, LogIn } from "lucide-react";
 
@@ -238,7 +239,7 @@ export default function Preview() {
             </h2>
             <div className="flex gap-4 text-xs text-white/30">
               <span>{job.duration}s</span>
-              <span>{job.voice}</span>
+              <span>{voiceName(job.voice)}</span>
               <span>{new Date(job.created_at).toLocaleDateString()}</span>
             </div>
             {job.script && (

@@ -231,7 +231,7 @@ interface GuestGeneratorProps {
 
 export default function GuestGenerator({ sectionRef }: GuestGeneratorProps) {
   const [topic, setTopic] = useState("");
-  const [voice, setVoice] = useState("30894953-bcce-41fe-892c-15ce19c843ff"); // Parker (en)
+  const [voice, setVoice] = useState("Caleb"); // Caleb (en)
   const [voiceLang, setVoiceLang] = useState("en");
   const [subtitlePreset, setSubtitlePreset] = useState("classic");
   const [wordEffectMode, setWordEffectMode] = useState<WordEffectMode>("combo");
